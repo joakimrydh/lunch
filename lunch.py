@@ -1,70 +1,81 @@
 #!/usr/bin/env python3
-"""mudhead lt but updated. Can also be run locally."""
+"""Like mudhead.se/lt but updated. Can be run locally."""
 
-import html
-import pprint
-import re
-import unicodedata
+import argparse
+from datetime import datetime, timezone
 
-import requests
+from src.Restaurant import DAYS, Restaurant
 
-DAYS = ['Måndag', 'Tisdag', 'Onsdag', 'Torsdag', 'Fredag']
-menu = {}
-
-urls = {
-    'Bryggan':'https://mersmak.me/vara-stallen/bryggan/',
-    'Bricks Eatery':'https://brickseatery.se/lunch',
-    # 'Eatery':'https://menu.pej.io/ea/menus/lund',
-    'Edison':'https://restaurangedison.se/lunch/',
-}
-
-identifiers = {
-    'Bryggan':'<p><i><span style="font-weight: 400;">',
-    'Bricks Eatery':'<div class="lunch_desc">',
-    # 'Eatery':'',
-    'Edison':'<div class="lunch_desc">',
+_restaurants = {
+    'Bricks' : Restaurant('Bricks Eatery', 'https://brickseatery.se/lunch', r'.*lunch_desc">(.+)</div>|lunch_title">(Pizza|Äppelpaj)</span>'),
+    'Bryggan' : Restaurant('Bryggan', 'https://mersmak.me/vara-stallen/bryggan/', r'<p><i><span style="font-weight: 400;">(.+)</span>'),
+    'Edison' : Restaurant('Edison', 'https://restaurangedison.se/lunch/', r'.*lunch_desc">(.+)</div>|lunch_title">(Pizza|Äppelpaj)</span>'),
+    'Höjdpunkten' : Restaurant('Höjdpunkten', 'https://www.smakapakina.se/meny', r''),
+    'Kantin': Restaurant('Kantin', 'https://www.kantinlund.se/', r'oneComWebmail-size">(\w.+?)</span>'),
+    'Medicon Village': Restaurant('Medicon Village', 'https://restauranginspira.se/', r'.*lunch_desc">(.+)</div>|lunch_title">.* \| (.*)</span>'),
 }
 
 
-def bryggan_parser(line: str) -> str:
-    return re.split(r'[<>]', line)[6]
+def show_menu(*, days: list[str] | None=None, restaurants: list[str] | None=None, width: int=80):
+
+    if days is None:
+        days = DAYS
+    else:
+        if 'Idag' in days:
+            days[days.index('Idag')] = DAYS[int(datetime.now(tz=timezone.utc).strftime('%u'))-1]
+        days = [d for d in DAYS if d in days]
+
+    if restaurants is None:
+        restaurants = list(_restaurants)
+
+    max_name_len = 0
+    for r in restaurants:
+        max_name_len = max(max_name_len, len(_restaurants[r].name))
+        _restaurants[r].get_menu()
+
+    for day in days:
+        print(day)
+        print('-' * width)
+        for r in restaurants:
+            row = _restaurants[r].get_row(day, (max_name_len, width))
+            print('\n'.join(row))
+            print()
 
 
-def bricks_eatery_parser(line: str) -> str:
-    return re.split(r'[<>]', line)[2]
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        '-r', '--restaurants', help='Restaurants to show',
+        choices=list(_restaurants), nargs='*', default=None, type=str,
+    )
+    parser.add_argument(
+        '-nr', '--not-restaurants', help='Restaurants to hide',
+        choices=list(_restaurants), nargs='*', default=None, type=str,
+    )
+    # parser.add_argument(
+    #     '-y', '--year', help='Year, defaults to current year',
+    #     default=-1, type=int
+    # )
+    # parser.add_argument(
+    #     '-w', '--week', help='Week, defaults to current week',
+    #     default=-1, type=int
+    # )
+    parser.add_argument(
+        '-d', '--days', help='Days to show, defaults to all weekdays',
+        choices=DAYS + ['Idag'], nargs='*', default=None, type=str,
+    )
+    parser.add_argument(
+        '-tw', '--terminal-width', help='Width of the terminal and the printed table, defaults to 80',
+        default=80, type=int,
+    )
 
+    args = parser.parse_args()
 
-def eatery_parser(line: str) -> str:
-    return ''
+    if args.restaurants:
+        restaurants = set(args.restaurants)
+    else:
+        restaurants = set(_restaurants)
+    if args.not_restaurants:
+        restaurants -= set(args.not_restaurants)
 
-
-def edison_parser(line: str) -> str:
-    return re.split(r'[<>]', line)[2]
-
-
-for restaurant, url in urls.items():
-    data = requests.get(url)
-    parser = locals()[f'{restaurant.lower().replace(' ', '_')}_parser']
-
-    # print(data.text)
-
-
-    lunch = {d:[] for d in DAYS}
-
-    found_day = DAYS[0]
-    next_day_index = 0
-    for line in data.text.splitlines():
-        if DAYS[next_day_index] in line:
-            found_day = DAYS[next_day_index]
-            next_day_index = (next_day_index + 1)%5
-            continue
-
-        if identifiers[restaurant] in line:
-            print(f'Found lunch for {restaurant}, {found_day} in {line}')
-            # There is a lot of silly stuff in the strings. Clean it up a bit before storing.
-            lunch[found_day].append(html.unescape(unicodedata.normalize("NFKD", parser(line))))
-
-    # print(lunch)
-    menu[restaurant] = lunch
-
-pprint.pp(menu, width=120)
+    show_menu(days=args.days, restaurants=sorted(restaurants), width=args.terminal_width)
